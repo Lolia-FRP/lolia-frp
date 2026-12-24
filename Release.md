@@ -1,7 +1,17 @@
 ## Improvements
 
-* Building frp from source now requires Go 1.26.10 or later, fixing GO-2026-6809 (CVE-2026-111943): crypto/x509 now distrusts compromised intermediate certificates.
+* Reduced CPU and memory overhead when forwarding UDP packets with the binary codec.
 
 ## Fixes
 
-* Replaced the test-only `gorilla/websocket` dependency with `golang.org/x/net/websocket`, removing the dependency affected by GO-2026-6278 (its v1.5.3 release is a revert to v1.5.0 and still uses `math/rand` for WebSocket mask keys).
+* Fixed a port allocation race in frps where two proxies could be assigned the same port when a proxy reused its reserved port.
+* frps now releases listeners that were already opened when service initialization fails.
+* Fixed tcpmux and HTTP virtual-host listeners not closing their underlying listener when the muxer failed to start, and made WebSocket listener shutdown release the underlying listener.
+* Fixed `pprof_enable` in the legacy server configuration being ignored unless dashboard TLS was enabled.
+* xtcp now only serves QUIC connections from the peer address obtained during NAT hole punching.
+* Fixed frps delaying new WebSocket and KCP client connections while it waited for the first byte of an idle connection.
+* Fixed HTTP vhost requests that match no route being forwarded to the reverse proxy; they now receive a 404 response directly.
+* frps now closes a multiplexed connection that opens more than two streams before login or that does not complete login within 30 seconds, and bounds the time it spends writing pre-login error replies.
+* Fixed tcpmux httpconnect proxies ignoring `httpPassword` when `httpUser` was empty, so no authentication was performed; either configured field now enables authentication.
+* Updated yamux to v0.3.1, which rejects window updates that would overflow a stream's send window.
+* Fixed xtcp visitor `allowUsers` not being enforced when the hole punching session was created directly.

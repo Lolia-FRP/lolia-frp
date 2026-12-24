@@ -138,8 +138,7 @@ func NewHTTPReverseProxy(option HTTPReverseProxyOptions, vhostRouter *Routers) *
 					return
 				}
 			}
-			rw.WriteHeader(http.StatusNotFound)
-			_, _ = rw.Write(getNotFoundPageContent())
+			writeNotFound(rw)
 		},
 	}
 	rp.proxy = proxy
@@ -191,7 +190,7 @@ func (rp *HTTPReverseProxy) CreateConnection(reqRouteInfo *RequestRouteInfo, byE
 
 func checkRouteAuthByRequest(req *http.Request, rc *RouteConfig) bool {
 	if rc == nil {
-		return true
+		return false
 	}
 	if rc.Username == "" && rc.Password == "" {
 		return true
@@ -290,9 +289,23 @@ func (rp *HTTPReverseProxy) injectRequestInfoToCtx(req *http.Request) *http.Requ
 	return req.Clone(newctx)
 }
 
+func writeNotFound(rw http.ResponseWriter) {
+	rw.WriteHeader(http.StatusNotFound)
+	_, _ = rw.Write(getNotFoundPageContent())
+}
+
 func (rp *HTTPReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request) {
 	newreq := rp.injectRequestInfoToCtx(req)
 	rc := newreq.Context().Value(RouteConfigKey).(*RouteConfig)
+	if rc == nil {
+		// Real HTTP routes take precedence over the optional HTTPS redirect.
+		if rp.httpsRedirector != nil && rp.httpsRedirector.Redirect(rw, newreq) {
+			return
+		}
+		log.Debugf("no route found for http request [host: %s] path [%s]", req.Host, req.URL.Path)
+		writeNotFound(rw)
+		return
+	}
 	if !checkRouteAuthByRequest(req, rc) {
 		if req.URL.Host != "" {
 			rw.Header().Set("Proxy-Authenticate", `Basic realm="Restricted"`)
@@ -301,12 +314,6 @@ func (rp *HTTPReverseProxy) ServeHTTP(rw http.ResponseWriter, req *http.Request)
 			rw.Header().Set("WWW-Authenticate", `Basic realm="Restricted"`)
 			http.Error(rw, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		}
-		return
-	}
-
-	// Hosts without any real HTTP route may still ask for a redirect to
-	// their HTTPS endpoint; registered HTTP routes always take precedence.
-	if rc == nil && rp.httpsRedirector != nil && rp.httpsRedirector.Redirect(rw, newreq) {
 		return
 	}
 
