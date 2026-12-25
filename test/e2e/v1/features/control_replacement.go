@@ -102,8 +102,9 @@ remotePort = %d
 	clientProcess, _, err := f.StartFrpc("-c", clientConfigPath)
 	framework.ExpectNoError(err)
 	framework.ExpectNoError(halfOpenRelay.WaitForConnections(1, 5*time.Second))
-	framework.ExpectNoError(clientProcess.WaitForOutput("login to server success", 1, 10*time.Second))
-	framework.ExpectNoError(clientProcess.WaitForOutput("[issue-5391-tcp] start proxy success", 1, 10*time.Second))
+	started := framework.ProxyStartMessages("issue-5391-tcp")
+	framework.ExpectNoError(clientProcess.WaitForOutput(1, 10*time.Second, "login to server success"))
+	framework.ExpectNoError(clientProcess.WaitForOutput(1, 10*time.Second, started...))
 	framework.ExpectNoError(waitForReplacementState(dashboardPort, remotePort, 10*time.Second))
 
 	replacementCount := 1
@@ -119,8 +120,8 @@ remotePort = %d
 		if tcpMux {
 			framework.ExpectNoError(halfOpenRelay.WaitForConnections(connectionIndex+1, 15*time.Second))
 		}
-		framework.ExpectNoError(clientProcess.WaitForOutput("login to server success", i+2, 15*time.Second))
-		framework.ExpectNoError(clientProcess.WaitForOutput("[issue-5391-tcp] start proxy success", i+2, 15*time.Second))
+		framework.ExpectNoError(clientProcess.WaitForOutput(i+2, 15*time.Second, "login to server success"))
+		framework.ExpectNoError(clientProcess.WaitForOutput(i+2, 15*time.Second, started...))
 		framework.ExpectNoError(waitForReplacementState(dashboardPort, remotePort, 10*time.Second))
 	}
 

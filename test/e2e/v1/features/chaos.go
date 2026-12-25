@@ -44,10 +44,11 @@ var _ = ginkgo.Describe("[Feature: Chaos]", func() {
 		framework.NewRequestExpect(f).Port(remotePort).ExpectError(true).Ensure()
 
 		// 3. restart frps, expect request success
-		successCount := pc.CountOutput("[tcp] start proxy success")
+		started := framework.ProxyStartMessages("tcp")
+		successCount := pc.CountOutput(started...)
 		_, _, err = f.RunFrps("-c", serverConfigPath)
 		framework.ExpectNoError(err)
-		framework.ExpectNoError(pc.WaitForOutput("[tcp] start proxy success", successCount+1, 5*time.Second))
+		framework.ExpectNoError(pc.WaitForOutput(successCount+1, 5*time.Second, started...))
 		framework.NewRequestExpect(f).Port(remotePort).Ensure()
 
 		// 4. stop frpc, expect request failed
@@ -58,7 +59,7 @@ var _ = ginkgo.Describe("[Feature: Chaos]", func() {
 		// 5. restart frpc, expect request success
 		newPc, _, err := f.RunFrpc("-c", clientConfigPath)
 		framework.ExpectNoError(err)
-		framework.ExpectNoError(newPc.WaitForOutput("[tcp] start proxy success", 1, 5*time.Second))
+		framework.ExpectNoError(newPc.WaitForOutput(1, 5*time.Second, started...))
 		framework.NewRequestExpect(f).Port(remotePort).Ensure()
 	})
 })

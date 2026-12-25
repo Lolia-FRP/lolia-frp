@@ -149,8 +149,14 @@ func (f *Framework) GenerateConfigFile(content string) string {
 	return path
 }
 
+// ProxyStartMessages matches the registration event from both upstream and Lolia frpc.
+func ProxyStartMessages(name string) []string {
+	prefix := "[" + name + "] "
+	return []string{prefix + "start proxy success", prefix + "成功启动隧道"}
+}
+
 // waitForClientProxyReady parses the client config to extract proxy names,
-// then waits for each proxy's "start proxy success" log in the process output.
+// then waits for each proxy's registration log in the process output.
 // Returns true only if proxies were expected and all registered successfully.
 func waitForClientProxyReady(configPath string, p *process.Process, timeout time.Duration) bool {
 	_, proxyCfgs, _, _, err := config.LoadClientConfig(configPath, false)
@@ -166,8 +172,7 @@ func waitForClientProxyReady(configPath string, p *process.Process, timeout time
 			return false
 		}
 		name := cfg.GetBaseConfig().Name
-		pattern := fmt.Sprintf("[%s] start proxy success", name)
-		if err := p.WaitForOutput(pattern, 1, remaining); err != nil {
+		if err := p.WaitForOutput(1, remaining, ProxyStartMessages(name)...); err != nil {
 			return false
 		}
 	}

@@ -112,30 +112,32 @@ func (p *Process) Output() string {
 	return p.stdOutput.String() + p.errorOutput.String()
 }
 
-// CountOutput returns how many times pattern appears in the current accumulated output.
-func (p *Process) CountOutput(pattern string) int {
-	return strings.Count(p.Output(), pattern)
+// CountOutput counts the most frequent alternative, never combining different messages.
+func (p *Process) CountOutput(patterns ...string) int {
+	output := p.Output()
+	count := 0
+	for _, pattern := range patterns {
+		count = max(count, strings.Count(output, pattern))
+	}
+	return count
 }
 
-// WaitForOutput polls the combined process output until the pattern is found
-// count time(s) or the timeout is reached. It also returns early if the process exits.
-func (p *Process) WaitForOutput(pattern string, count int, timeout time.Duration) error {
+// WaitForOutput waits for one alternative to occur count times or the process to exit.
+func (p *Process) WaitForOutput(count int, timeout time.Duration, patterns ...string) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		output := p.Output()
-		if strings.Count(output, pattern) >= count {
+		if p.CountOutput(patterns...) >= count {
 			return nil
 		}
 		select {
 		case <-p.Done():
 			// Process exited, check one last time.
-			output = p.Output()
-			if strings.Count(output, pattern) >= count {
+			if p.CountOutput(patterns...) >= count {
 				return nil
 			}
-			return fmt.Errorf("process exited before %d occurrence(s) of %q found", count, pattern)
+			return fmt.Errorf("process exited before %d occurrence(s) of any of %q found", count, patterns)
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("timeout waiting for %d occurrence(s) of %q", count, pattern)
+	return fmt.Errorf("timeout waiting for %d occurrence(s) of any of %q", count, patterns)
 }

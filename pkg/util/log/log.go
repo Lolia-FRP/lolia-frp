@@ -69,6 +69,10 @@ func InitLogger(logPath string, levelStr string, maxDays int, disableLogColor bo
 		}
 	}
 
+	// The log backend doesn't recognize frp's trace level.
+	if strings.EqualFold(levelStr, "trace") {
+		levelStr = TraceLevel.String()
+	}
 	level, err := log.ParseLevel(levelStr)
 	if err != nil {
 		level = log.InfoLevel

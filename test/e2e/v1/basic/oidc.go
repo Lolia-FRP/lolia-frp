@@ -103,7 +103,7 @@ remotePort = %d
 		framework.ExpectNoError(err)
 
 		// Wait for several authenticated heartbeat cycles instead of a fixed sleep.
-		err = clientProcess.WaitForOutput("send heartbeat to server", 3, 10*time.Second)
+		err = clientProcess.WaitForOutput(3, 10*time.Second, "send heartbeat to server")
 		framework.ExpectNoError(err)
 
 		// Proxy should still work: heartbeat auth has not failed.
@@ -147,7 +147,7 @@ remotePort = {{ .%s }}
 
 		// Wait for several heartbeat cycles instead of a fixed sleep.
 		// Each heartbeat fetches a fresh token in non-caching mode.
-		err := clientProcesses[0].WaitForOutput("send heartbeat to server", 3, 10*time.Second)
+		err := clientProcesses[0].WaitForOutput(3, 10*time.Second, "send heartbeat to server")
 		framework.ExpectNoError(err)
 
 		framework.NewRequestExpect(f).PortName(portName).Ensure()
