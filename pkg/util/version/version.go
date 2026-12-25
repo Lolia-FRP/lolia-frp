@@ -14,7 +14,7 @@
 
 package version
 
-var version = "LoliaFRP-CLI 0.72.1"
+var version = "LoliaFRP-CLI 0.72.2"
 
 func Full() string {
 	return version
