@@ -16,9 +16,11 @@ package server
 
 import (
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
+	"github.com/fatedier/frp/pkg/transport"
 	"github.com/fatedier/frp/pkg/util/xlog"
 )
 
@@ -45,11 +47,16 @@ type preLoginGate struct {
 	timeout    time.Duration
 	closeConn  func()
 
-	mu       sync.Mutex
-	accepted int
-	loggedIn bool
-	done     bool
-	timer    *time.Timer
+	secureTCP bool
+	muxConn   net.Conn
+	muxDone   <-chan struct{}
+	mu        sync.Mutex
+	load      *transport.MuxLoad // published only after TLS multi-session negotiation
+	owner     *Control           // non-nil only for a bound secondary
+	accepted  int
+	loggedIn  bool
+	done      bool
+	timer     *time.Timer
 }
 
 func newPreLoginGate(xl *xlog.Logger, remoteAddr string, closeConn func()) *preLoginGate {
@@ -97,8 +104,16 @@ func (g *preLoginGate) markLoggedIn() {
 func (g *preLoginGate) close() {
 	g.mu.Lock()
 	g.done = true
+	owner := g.owner
 	g.mu.Unlock()
 	g.timer.Stop()
+	if owner != nil {
+		owner.lifecycleMu.Lock()
+		if owner.mux != nil {
+			delete(owner.mux.sessions, g)
+		}
+		owner.lifecycleMu.Unlock()
+	}
 }
 
 func (g *preLoginGate) onTimeout() {

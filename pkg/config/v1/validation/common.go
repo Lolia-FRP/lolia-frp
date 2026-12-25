@@ -66,6 +66,25 @@ func ValidatePort(port int, fieldPath string) error {
 	return fmt.Errorf("%s: port number %d must be in the range 0..65535", fieldPath, port)
 }
 
+func validateTransportTuning(congestion string, kcp v1.KCPOptions) error {
+	var errs error
+	switch congestion {
+	case "", "bbr", "cubic", "reno":
+	default:
+		errs = AppendError(errs, fmt.Errorf("invalid transport.tcpCongestion: expected bbr, cubic or reno"))
+	}
+	check := func(name string, value, low, high int) {
+		if value != 0 && (value < low || value > high) {
+			errs = AppendError(errs, fmt.Errorf("transport.kcp.%s must be zero or in the range %d..%d", name, low, high))
+		}
+	}
+	check("sendWindow", kcp.SendWindow, 1, 4096)
+	check("receiveWindow", kcp.ReceiveWindow, 1, 4096)
+	check("interval", kcp.Interval, 10, 100)
+	check("mtu", kcp.MTU, 576, 1350)
+	return errs
+}
+
 func validateLogConfig(c *v1.LogConfig) error {
 	if !slices.Contains(SupportedLogLevels, c.Level) {
 		return fmt.Errorf("invalid log level, optional values are %v", SupportedLogLevels)

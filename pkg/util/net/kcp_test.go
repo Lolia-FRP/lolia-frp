@@ -129,3 +129,32 @@ func TestKCPListenerAcceptUnblocksOnClose(t *testing.T) {
 		require.ErrorIs(t, err, ErrKCPListenerClosed)
 	})
 }
+
+func TestKCPListenerConcurrentClose(t *testing.T) {
+	ln, err := ListenKcp("127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	result := make(chan error, 1)
+	go func() {
+		_, acceptErr := ln.Accept()
+		result <- acceptErr
+	}()
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if err := ln.Close(); err != nil {
+				t.Errorf("close: %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, ErrKCPListenerClosed)
+	case <-time.After(2 * time.Second):
+		t.Fatal("Accept blocked after Close")
+	}
+	pc, err := net.ListenPacket("udp", addr)
+	require.NoError(t, err)
+	pc.Close()
+}

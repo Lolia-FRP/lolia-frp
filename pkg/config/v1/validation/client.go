@@ -147,6 +147,22 @@ func validateTransportConfig(c *v1.ClientTransportConfig) (Warning, error) {
 		errs     error
 	)
 
+	errs = AppendError(errs, validateTransportTuning(c.TCPCongestion, c.KCP))
+	if c.TCPMuxConnections < 0 || c.TCPMuxConnections > v1.MaxTCPMuxConnections {
+		errs = AppendError(errs, fmt.Errorf("transport.tcpMuxConnections must be in the range 0..%d", v1.MaxTCPMuxConnections))
+	} else if c.TCPMuxConnections > 1 && (c.Protocol != "tcp" || !lo.FromPtr(c.TCPMux)) {
+		errs = AppendError(errs, fmt.Errorf("transport.tcpMuxConnections > 1 requires protocol tcp and tcpMux enabled"))
+	}
+	if c.TCPMuxConnections > 1 && !lo.FromPtr(c.TLS.Enable) {
+		warnings = AppendError(warnings, fmt.Errorf("transport.tcpMuxConnections requires TLS; using one session"))
+	}
+	if c.TCPCongestion != "" && (c.Protocol != "tcp" || c.ProxyURL != "") {
+		errs = AppendError(errs, fmt.Errorf("transport.tcpCongestion requires a direct TCP connection without proxyURL"))
+	}
+	if c.KCP != (v1.KCPOptions{}) && c.Protocol != "kcp" {
+		errs = AppendError(errs, fmt.Errorf("transport.kcp options require protocol kcp"))
+	}
+
 	if c.HeartbeatTimeout > 0 && c.HeartbeatInterval > 0 {
 		if c.HeartbeatTimeout < c.HeartbeatInterval {
 			errs = AppendError(errs, fmt.Errorf("invalid transport.heartbeatTimeout, heartbeat timeout should not less than heartbeat interval"))

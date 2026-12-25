@@ -440,7 +440,7 @@ func TestServiceVisitorAdmissionSerializesReplacement(t *testing.T) {
 	admissionDone := make(chan admissionResult, 1)
 	go func() {
 		result := admissionResult{}
-		result.admitted, result.err = svr.ctlManager.admitVisitorByRunID("shared-run", func(user, wireProtocol, udpPacketCodec string) error {
+		result.admitted, result.err = svr.ctlManager.admitVisitorByRunID("shared-run", nil, func(user, wireProtocol, udpPacketCodec string) error {
 			result.user = user
 			result.wireProtocol = wireProtocol
 			result.udpPacketCodec = udpPacketCodec

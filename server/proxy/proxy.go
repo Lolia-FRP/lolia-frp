@@ -33,6 +33,7 @@ import (
 	"github.com/fatedier/frp/pkg/msg"
 	plugin "github.com/fatedier/frp/pkg/plugin/server"
 	"github.com/fatedier/frp/pkg/proto/wire"
+	"github.com/fatedier/frp/pkg/transport"
 	"github.com/fatedier/frp/pkg/util/limit"
 	netpkg "github.com/fatedier/frp/pkg/util/net"
 	"github.com/fatedier/frp/pkg/util/xlog"
@@ -48,6 +49,8 @@ func RegisterProxyFactory(proxyConfType reflect.Type, factory func(*BaseProxy) P
 
 type WorkConn struct {
 	conn *msg.Conn
+	// Mux is nil for ordinary single-session and stock peers.
+	Mux *transport.MuxLoad
 }
 
 func NewWorkConn(conn *msg.Conn) *WorkConn {
@@ -154,7 +157,6 @@ func (pxy *BaseProxy) GetWorkConnFromPool(src, dst net.Addr) (workConn net.Conn,
 			return
 		}
 		xl.Debugf("get a new work connection: [%s]", pxyWorkConn.conn.RemoteAddr().String())
-		xl.Spawn().AppendPrefix(pxy.GetName())
 
 		var (
 			srcAddr    string
@@ -326,51 +328,46 @@ func (pxy *BaseProxy) handleUserTCPConnection(userConn net.Conn) {
 		touch()
 		metrics.Server.AddTrafficIn(name, proxyType, bytes)
 	})
-	userConn = netpkg.WrapReadWriteCloserToConn(
-		wrapCountingReadWriteCloser(userConn, nil, func(bytes int64) {
-			touch()
-			metrics.Server.AddTrafficOut(name, proxyType, bytes)
-		}),
-		userConn,
-	)
+	countedUser := wrapCountingReadWriteCloser(userConn, nil, func(bytes int64) {
+		touch()
+		metrics.Server.AddTrafficOut(name, proxyType, bytes)
+	})
 	if idleTimeout := time.Duration(pxy.serverCfg.Transport.ProxyIdleTimeout) * time.Second; idleTimeout > 0 {
-		wrappedLocal, wrappedUserConn := local, userConn
 		watcher = startIdleWatcher(idleTimeout, func() {
 			xl.Infof("close user connection [%s] of proxy [%s]: no traffic in either direction for %s",
-				wrappedUserConn.RemoteAddr().String(), name, idleTimeout)
-			_ = wrappedUserConn.Close()
-			_ = wrappedLocal.Close()
+				userConn.RemoteAddr().String(), name, idleTimeout)
+			_ = countedUser.Close()
+			_ = local.Close()
 		})
 		defer watcher.stop()
 	}
 	metrics.Server.OpenConnection(name, proxyType)
-	// Traffic is counted incrementally via the counting wrappers above, so the
-	// byte totals returned by joinUserConnection are intentionally discarded here.
-	_, _, _ = pxy.joinUserConnection(local, userConn, proxyType, xl)
+	// Select the relay from original endpoints; never bypass the counters.
+	if proxyType == string(v1.ProxyTypeSUDP) {
+		in, out, errs := pxy.joinSUDPConnection(local, countedUser, userConn, xl)
+		xl.Tracef("SUDP relay closed: bytes in=%d out=%d, errors=%v", in, out, errs)
+	} else {
+		plain := !cfg.Transport.UseCompression && !cfg.Transport.UseEncryption && pxy.GetLimiter() == nil
+		toUser, toWork := transport.RelayOptions(userConn, workConn, plain)
+		libio.JoinWithOptions(local, countedUser, toWork, toUser)
+	}
 	metrics.Server.CloseConnection(name, proxyType)
 	xl.Debugf("join connections closed")
 }
 
-// Keep upstream's signature to ease merges; this fork counts traffic via
-// wrappers and ignores the returned byte totals.
-//
-//nolint:unparam
-func (pxy *BaseProxy) joinUserConnection(local io.ReadWriteCloser, userConn net.Conn, proxyType string, xl *xlog.Logger) (int64, int64, []error) {
-	visitorWireProtocol := wireProtocolFromConn(userConn)
-	visitorUDPPacketCodec := udpPacketCodecFromConn(userConn)
-	if proxyType == string(v1.ProxyTypeSUDP) {
-		mixed, err := isMixedSUDPPacketEncoding(pxy.wireProtocol, pxy.udpPacketCodec, visitorWireProtocol, visitorUDPPacketCodec)
-		if err != nil {
-			return 0, 0, []error{err}
-		}
-		if mixed {
-			xl.Infof("bridge mixed SUDP payload codecs, proxy [%s/%s], visitor [%s/%s]",
-				normalizeWireProtocol(pxy.wireProtocol), pxy.udpPacketCodec,
-				normalizeWireProtocol(visitorWireProtocol), visitorUDPPacketCodec)
-			return joinSUDPMessageBridge(local, userConn, pxy.wireProtocol, pxy.udpPacketCodec, visitorWireProtocol, visitorUDPPacketCodec, xl)
-		}
+func (pxy *BaseProxy) joinSUDPConnection(local, countedUser io.ReadWriteCloser, visitor net.Conn, xl *xlog.Logger) (int64, int64, []error) {
+	visitorWire := wireProtocolFromConn(visitor)
+	visitorCodec := udpPacketCodecFromConn(visitor)
+	mixed, err := isMixedSUDPPacketEncoding(pxy.wireProtocol, pxy.udpPacketCodec, visitorWire, visitorCodec)
+	if err != nil {
+		return 0, 0, []error{err}
 	}
-	return libio.Join(local, userConn)
+	if mixed {
+		xl.Debugf("bridge mixed SUDP payload codecs, proxy [%s/%s], visitor [%s/%s]",
+			normalizeWireProtocol(pxy.wireProtocol), pxy.udpPacketCodec, normalizeWireProtocol(visitorWire), visitorCodec)
+		return joinSUDPMessageBridge(local, countedUser, pxy.wireProtocol, pxy.udpPacketCodec, visitorWire, visitorCodec, xl)
+	}
+	return libio.Join(local, countedUser)
 }
 
 type wireProtocolGetter interface {

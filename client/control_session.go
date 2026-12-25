@@ -74,6 +74,10 @@ func (d *controlSessionDialer) Dial(previousRunID string) (*SessionContext, erro
 		return nil, err
 	}
 
+	muxConnector, ok := connector.(*defaultConnectorImpl)
+	loginMsg.TCPMuxMulti = ok && d.common.Transport.Protocol == "tcp" &&
+		lo.FromPtr(d.common.Transport.TCPMux) && lo.FromPtr(d.common.Transport.TLS.Enable) &&
+		d.common.Transport.TCPMuxConnections > 1
 	loginResult, err := d.exchangeLogin(conn, loginMsg)
 	if err != nil {
 		return nil, err
@@ -91,6 +95,9 @@ func (d *controlSessionDialer) Dial(previousRunID string) (*SessionContext, erro
 		}
 	}
 
+	if loginMsg.TCPMuxMulti {
+		muxConnector.configureExtraMux(loginRespMsg)
+	}
 	success = true
 	return &SessionContext{
 		Common:         d.common,

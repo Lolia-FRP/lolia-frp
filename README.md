@@ -904,6 +904,12 @@ You can disable this feature by modify `frps.toml` and `frpc.toml`:
 transport.tcpMux = false
 ```
 
+With Lolia frpc, `transport.tcpMuxConnections = 2` allows up to two independent TCP sessions. The default is one session, the maximum is eight including the control session. Idle sessions are reused before dialing. When choosing a new stream, frpc and frps favor links without recent bulk transfers or blocked writes. If a new session takes over 250 ms to bind, the request uses a ready session instead. Streams are never split or migrated. Unused extra sessions are reclaimed after two consecutive one-minute checks. Pre-opened work streams (`transport.poolCount`) keep their sessions in use; start with one for light traffic.
+
+Each additional session must authenticate against the active login over TLS. With TLS disabled or an unsupported peer, frpc keeps one session. Configure a trusted CA to verify the server and enable `auth.additionalScopes = ["NewWorkConns"]` on both ends to authenticate work connections. For TCP mux, frpc keeps the stock 6 MiB receive window. On frps the per-stream receive window starts at 512 KiB and grows up to 6 MiB. Copy buffers grow and shrink independently.
+
+On Linux, `transport.tcpCongestion` selects `bbr`, `cubic` or `reno` on the sending side (direct TCP for frpc, the `bindPort` listener for frps). Omit it for the OS default. An unavailable algorithm causes a connection or listener error. Put Lolia-specific fields only in the upgraded endpoint's configuration.
+
 ### Support KCP Protocol
 
 KCP is a fast and reliable protocol that can achieve the transmission effect of a reduction of the average latency by 30% to 40% and reduction of the maximum delay by a factor of three, at the cost of 10% to 20% more bandwidth wasted than TCP.
@@ -930,6 +936,8 @@ KCP mode uses UDP as the underlying transport. Using KCP in frp:
   serverPort = 7000
   transport.protocol = "kcp"
   ```
+
+Lolia endpoints can independently tune `transport.kcp.sendWindow` and `receiveWindow` (1–4096 packets), `interval` (10–100 ms), `mtu` (576–1350 UDP payload bytes including FEC), and `immediateFlush` (boolean). Omit these options to retain the original settings. Larger windows can help on high-bandwidth, high-latency paths, but increase memory and queueing. Flushing each write trades packet overhead for latency. The 10+3 FEC layout is unchanged. See the full configuration examples in `conf/`.
 
 ### Support QUIC Protocol
 

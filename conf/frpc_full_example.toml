@@ -103,11 +103,21 @@ metricsServer.pprofEnable = false
 # If negative, keep-alive probes are disabled.
 # transport.dialServerKeepalive = 7200
 
-# connections will be established in advance, default value is zero
+# Number of work connections established in advance. Default: 1.
 transport.poolCount = 5
 
 # If tcp stream multiplexing is used, default is true, it must be same with frps
 # transport.tcpMux = true
+
+# Lolia frpc: cap TCP sessions at 1-8 (default 1), using idle sessions first.
+# Both peers prefer less busy links. Unused extra sessions are reclaimed automatically.
+# Pre-opened work streams keep sessions in use; start with poolCount = 1 for light use.
+# Requires tcpMux, TLS and protocol = "tcp". A server without support keeps one session.
+# This does not stripe a single stream. NewWorkConns auth remains optional.
+# transport.tcpMuxConnections = 2
+
+# Linux only, direct TCP: use a locally permitted bbr, cubic or reno instead of the OS default.
+# transport.tcpCongestion = "bbr"
 
 # Specify keep alive interval for tcp mux.
 # only valid if tcpMux is enabled.
@@ -130,6 +140,14 @@ transport.connectServerLocalIP = "0.0.0.0"
 # transport.proxyURL = "http://user:passwd@192.168.1.128:8080"
 # transport.proxyURL = "socks5://user:passwd@192.168.1.128:1080"
 # transport.proxyURL = "ntlm://user:passwd@192.168.1.128:2080"
+
+# Lolia frpc only, protocol = "kcp". Defaults: 128/512 packets, 20 ms, 1350 bytes, delayed writes.
+# Larger windows use more memory and can increase queueing. Immediate flush costs more packets.
+# transport.kcp.sendWindow = 512
+# transport.kcp.receiveWindow = 1024
+# transport.kcp.interval = 10
+# transport.kcp.mtu = 1200
+# transport.kcp.immediateFlush = true
 
 # quic protocol options
 # transport.quic.keepalivePeriod = 10

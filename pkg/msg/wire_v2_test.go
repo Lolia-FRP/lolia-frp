@@ -85,6 +85,7 @@ func TestV2MessageTypeIDsAreStable(t *testing.T) {
 	require.Equal(t, uint16(17), V2TypeNatHoleSid)
 	require.Equal(t, uint16(18), V2TypeNatHoleReport)
 	require.Equal(t, uint16(19), V2TypeUDPPacketBinary)
+	require.IsType(t, MuxBind{}, v2MsgTypeMap[V2TypeMuxBind])
 	_, registered := v2MsgTypeMap[V2TypeUDPPacketBinary]
 	require.False(t, registered, "binary UDP has a dedicated codec and must not alter generic type registry")
 }

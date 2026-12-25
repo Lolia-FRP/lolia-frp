@@ -291,7 +291,9 @@ func (pxy *BaseProxy) HandleTCPWorkConnection(workConn net.Conn, m *msg.StartWor
 		}
 	}
 
-	_, _, errs := libio.Join(localConn, remote)
+	plain := !baseCfg.Transport.UseCompression && !baseCfg.Transport.UseEncryption && pxy.limiter == nil
+	toLocal, toWork := transport.RelayOptions(localConn, workConn, plain)
+	_, _, errs := libio.JoinWithOptions(localConn, remote, toLocal, toWork)
 	xl.Debugf("join connections closed")
 	if len(errs) > 0 {
 		xl.Tracef("join connections errors: %v", errs)

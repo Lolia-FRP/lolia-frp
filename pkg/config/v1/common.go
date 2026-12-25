@@ -34,6 +34,16 @@ const (
 	AuthMethodOIDC  AuthMethod = "oidc"
 )
 
+// KCPOptions changes only local session settings. A zero value preserves the
+// transport's existing defaults; the two peers need not use the same settings.
+type KCPOptions struct {
+	SendWindow     int  `json:"sendWindow,omitempty"`
+	ReceiveWindow  int  `json:"receiveWindow,omitempty"`
+	Interval       int  `json:"interval,omitempty"` // milliseconds
+	MTU            int  `json:"mtu,omitempty"`      // UDP payload bytes, including FEC
+	ImmediateFlush bool `json:"immediateFlush,omitempty"`
+}
+
 // QUIC protocol options
 type QUICOptions struct {
 	KeepalivePeriod    int `json:"keepalivePeriod,omitempty"`

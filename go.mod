@@ -7,8 +7,8 @@ require (
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/charmbracelet/log v0.4.2
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/fatedier/golib v0.8.2
-	github.com/fatedier/yamux v0.3.1
+	github.com/fatedier/golib v0.8.5
+	github.com/fatedier/yamux v0.4.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/mux v1.8.1
 	github.com/onsi/ginkgo/v2 v2.34.0
@@ -87,5 +87,5 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-// Use the Lolia-FRP fork of golib: io.Join relays with adaptively sized buffers.
-replace github.com/fatedier/golib => github.com/Lolia-FRP/golib v0.0.0-20260925150110-6ae939472a09
+// Lolia-FRP/golib adds per-direction adaptive relay buffers to v0.8.5.
+replace github.com/fatedier/golib => github.com/Lolia-FRP/golib v0.0.0-20261224180414-a9b7a5efb0de

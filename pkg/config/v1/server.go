@@ -175,6 +175,8 @@ type ServerTransportConfig struct {
 	// TCPKeepAlive specifies the interval between keep-alive probes for an active network connection between frpc and frps.
 	// If negative, keep-alive probes are disabled.
 	TCPKeepAlive int64 `json:"tcpKeepalive,omitempty"`
+	// TCPCongestion selects the Linux congestion control algorithm inherited by connections on bindPort.
+	TCPCongestion string `json:"tcpCongestion,omitempty"`
 	// MaxPoolCount specifies the maximum pool size for each proxy. By default,
 	// this value is 5. Negative values are invalid.
 	MaxPoolCount int64 `json:"maxPoolCount,omitempty"`
@@ -188,6 +190,8 @@ type ServerTransportConfig struct {
 	// still open at the TCP level but will never send data again. By default,
 	// this value is 0, which disables the idle timeout.
 	ProxyIdleTimeout int64 `json:"proxyIdleTimeout,omitempty"`
+	// KCP options for sessions accepted on kcpBindPort.
+	KCP KCPOptions `json:"kcp,omitzero"`
 	// QUIC options.
 	QUIC QUICOptions `json:"quic,omitempty"`
 	// TLS specifies TLS settings for the connection from the client.

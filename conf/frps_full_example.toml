@@ -10,6 +10,14 @@ bindPort = 7000
 # if not set, kcp is disabled in frps.
 kcpBindPort = 7000
 
+# Lolia frps only. Defaults: 1024/1024 packets, 20 ms, 1350 bytes, delayed writes.
+# These settings apply to each KCP session; they do not have to match frpc.
+# transport.kcp.sendWindow = 512
+# transport.kcp.receiveWindow = 1024
+# transport.kcp.interval = 10
+# transport.kcp.mtu = 1200
+# transport.kcp.immediateFlush = true
+
 # udp port used for quic protocol.
 # if not set, quic is disabled in frps.
 # quicBindPort = 7002
@@ -39,6 +47,10 @@ transport.maxPoolCount = 5
 # tcpKeepalive specifies the interval between keep-alive probes for an active network connection between frpc and frps.
 # If negative, keep-alive probes are disabled.
 # transport.tcpKeepalive = 7200
+
+# Linux only: locally permitted bbr, cubic or reno for bindPort (including any shared vhosts).
+# Omit to keep the OS default. Does not change the host's sysctl or proxy listeners.
+# transport.tcpCongestion = "bbr"
 
 # proxyIdleTimeout specifies the maximum time in seconds that a proxied user connection
 # can stay open without any traffic in either direction before frps closes it.

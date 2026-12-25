@@ -23,6 +23,23 @@ func TestHTTPSRedirectorRedirect(t *testing.T) {
 	require.False(t, r.Redirect(httptest.NewRecorder(), req))
 }
 
+func TestHTTPSRedirectBeforeUnmatchedRoute404(t *testing.T) {
+	r := NewHTTPSRedirector(8443)
+	r.Add("a.example.com")
+	rp := NewHTTPReverseProxy(HTTPReverseProxyOptions{HTTPSRedirector: r}, NewRouters())
+	request := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/path?q=1", nil)
+		req.Host = host
+		rw := httptest.NewRecorder()
+		rp.ServeHTTP(rw, req)
+		return rw
+	}
+	require.Equal(t, "https://a.example.com:8443/path?q=1", request("a.example.com").Header().Get("Location"))
+	require.Equal(t, 404, request("b.example.com").Code)
+	require.NoError(t, rp.Register(RouteConfig{Domain: "a.example.com", Username: "user"}))
+	require.Equal(t, 401, request("a.example.com").Code)
+}
+
 func TestHTTPSRedirectorNonDefaultPort(t *testing.T) {
 	r := NewHTTPSRedirector(8443)
 	r.Add("a.example.com")

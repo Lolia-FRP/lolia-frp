@@ -2,12 +2,28 @@ package net
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/url"
 
 	libnet "github.com/fatedier/golib/net"
 	"golang.org/x/net/websocket"
 )
+
+func DialHookTCPCongestion(algorithm string) libnet.AfterHookFunc {
+	control := TCPCongestionControl(algorithm)
+	return func(ctx context.Context, c net.Conn, addr string) (context.Context, net.Conn, error) {
+		tcpConn, ok := c.(*net.TCPConn)
+		if !ok {
+			return ctx, c, fmt.Errorf("transport.tcpCongestion requires an unwrapped TCP connection, got %T", c)
+		}
+		raw, err := tcpConn.SyscallConn()
+		if err != nil {
+			return ctx, c, err
+		}
+		return ctx, c, control("tcp", addr, raw)
+	}
+}
 
 func DialHookCustomTLSHeadByte(enableTLS bool, disableCustomTLSHeadByte bool) libnet.AfterHookFunc {
 	return func(ctx context.Context, c net.Conn, addr string) (context.Context, net.Conn, error) {

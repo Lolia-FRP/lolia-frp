@@ -17,6 +17,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -233,7 +234,11 @@ func NewService(cfg *v1.ServerConfig) (*Service, error) {
 
 	// Listen for accepting connections from client.
 	address := net.JoinHostPort(cfg.BindAddr, strconv.Itoa(cfg.BindPort))
-	ln, err := net.Listen("tcp", address)
+	var listenConfig net.ListenConfig
+	if algorithm := cfg.Transport.TCPCongestion; algorithm != "" {
+		listenConfig.Control = netpkg.TCPCongestionControl(algorithm)
+	}
+	ln, err := listenConfig.Listen(context.Background(), "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("create server listener error, %v", err)
 	}
@@ -549,8 +554,35 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 		return
 	}
 	conn = acceptedConn.conn
+	var owner *Control
+	var load *transport.MuxLoad
+	if gate != nil {
+		gate.mu.Lock()
+		owner, load = gate.owner, gate.load
+		gate.mu.Unlock()
+	}
+	if owner != nil {
+		// A bound secondary never starts another control or repeats the handshake.
+		switch acceptedConn.firstMsg.(type) {
+		case *msg.NewWorkConn, *msg.NewVisitorConn:
+		default:
+			conn.Close()
+			return
+		}
+	}
 
 	switch m := acceptedConn.firstMsg.(type) {
+	case *msg.MuxBind:
+		defer conn.Close()
+		if gate == nil || !gate.secureTCP || acceptedConn.clientHelloPresent ||
+			!svr.ctlManager.bindMux(gate, m, acceptedConn.wireProtocol) {
+			return
+		}
+		if err := writeWithDeadline(conn, connWriteTimeout, func() error {
+			return acceptedConn.conn.WriteMsg(&msg.LoginResp{RunID: m.RunID})
+		}); err != nil {
+			gate.closeConn()
+		}
 	case *msg.Login:
 		// server plugin hook
 		content := &plugin.LoginContent{
@@ -601,12 +633,16 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			return
 		}
 		if err = svr.completeControlLogin(ctl, func() error {
+			resp := &msg.LoginResp{Version: version.Full(), RunID: ctl.runID}
+			if m.TCPMuxMulti && gate != nil && gate.secureTCP {
+				ctl.mux = &muxBindings{ticket: rand.Text()}
+				resp.TCPMuxTicket = ctl.mux.ticket
+				gate.mu.Lock()
+				gate.load = transport.TrackTCPMux(gate.muxConn, gate.muxDone)
+				gate.mu.Unlock()
+			}
 			return writeWithDeadline(conn, connWriteTimeout, func() error {
-				return acceptedConn.conn.WriteMsg(&msg.LoginResp{
-					Version: version.Full(),
-					RunID:   ctl.runID,
-					Error:   "",
-				})
+				return acceptedConn.conn.WriteMsg(resp)
 			})
 		}); err != nil {
 			xl.Warnf("complete control login error: %v", err)
@@ -615,11 +651,13 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			return
 		}
 	case *msg.NewWorkConn:
-		if err := svr.RegisterWorkConn(
+		acceptedConn.conn.TCPMuxTLS = gate != nil && gate.secureTCP
+		if err := svr.registerWorkConn(
 			acceptedConn.conn,
 			m,
 			acceptedConn.wireProtocol,
 			acceptedConn.clientHelloPresent,
+			owner, load,
 		); err != nil {
 			if writeErr := writeWithDeadline(conn, connWriteTimeout, func() error {
 				return acceptedConn.conn.WriteMsg(&msg.StartWorkConn{
@@ -631,7 +669,7 @@ func (svr *Service) handleConnection(ctx context.Context, conn net.Conn, interna
 			conn.Close()
 		}
 	case *msg.NewVisitorConn:
-		if err = svr.RegisterVisitorConn(conn, m, acceptedConn.wireProtocol); err != nil {
+		if err = svr.registerVisitorConn(conn, m, acceptedConn.wireProtocol, owner); err != nil {
 			xl.Warnf("register visitor conn error: %v", err)
 			if writeErr := writeWithDeadline(conn, connWriteTimeout, func() error {
 				return acceptedConn.conn.WriteMsg(&msg.NewVisitorConnResp{
@@ -803,6 +841,13 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 			log.Warnf("listener for incoming connections from client closed")
 			return
 		}
+		if opts := svr.cfg.Transport.KCP; l == svr.kcpListener && opts != (v1.KCPOptions{}) {
+			if err := transport.ApplyKCPOptions(c, opts); err != nil {
+				log.Warnf("configure kcp session: %v", err)
+				c.Close()
+				continue
+			}
+		}
 		// inject xlog object into net.Conn context
 		xl := xlog.New()
 		ctx := context.Background()
@@ -827,11 +872,15 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 			}
 
 			if lo.FromPtr(svr.cfg.Transport.TCPMux) && !internal {
-				fmuxCfg := fmux.DefaultConfig()
-				fmuxCfg.KeepAliveInterval = time.Duration(svr.cfg.Transport.TCPMuxKeepaliveInterval) * time.Second
-				// Use trace level for yamux logs
-				fmuxCfg.LogOutput = xlog.NewTraceWriter(xlog.FromContextSafe(ctx))
-				fmuxCfg.MaxStreamWindowSize = 6 * 1024 * 1024
+				fmuxCfg := transport.MuxConfig(svr.cfg.Transport.TCPMuxKeepaliveInterval, xlog.NewTraceWriter(xl))
+				_, isTLS := frpConn.(*tls.Conn)
+				isTCP := l == svr.listener || l == svr.tlsListener
+				if isTCP {
+					// Bound the initial credit a busy server grants each new
+					// stream. Grow up to the same limit as stock peers.
+					fmuxCfg.InitialStreamWindowSize = 512 << 10
+					frpConn = transport.PrepareTCPMux(frpConn)
+				}
 				session, err := fmux.Server(frpConn, fmuxCfg)
 				if err != nil {
 					log.Warnf("failed to create mux connection: %v", err)
@@ -841,6 +890,10 @@ func (svr *Service) HandleListener(l net.Listener, internal bool) {
 				gate := newPreLoginGate(xlog.FromContextSafe(ctx), frpConn.RemoteAddr().String(), func() {
 					_ = session.Close()
 				})
+				gate.secureTCP = isTLS && isTCP
+				if gate.secureTCP {
+					gate.muxConn, gate.muxDone = frpConn, session.CloseChan()
+				}
 
 				for {
 					stream, err := session.AcceptStream()
@@ -985,12 +1038,23 @@ func (svr *Service) RegisterWorkConn(
 	workWireProtocol string,
 	workClientHelloPresent bool,
 ) error {
+	return svr.registerWorkConn(workConn, newMsg, workWireProtocol, workClientHelloPresent, nil, nil)
+}
+
+func (svr *Service) registerWorkConn(
+	workConn *msg.Conn,
+	newMsg *msg.NewWorkConn,
+	workWireProtocol string,
+	workClientHelloPresent bool,
+	owner *Control,
+	load *transport.MuxLoad,
+) error {
 	if workClientHelloPresent {
 		return fmt.Errorf("ClientHello is not allowed on work connections")
 	}
 	xl := netpkg.NewLogFromConn(workConn)
 	ctl, exist := svr.ctlManager.GetByID(newMsg.RunID)
-	if !exist {
+	if !exist || (owner != nil && owner != ctl) {
 		xl.Warnf("no client control found for run id [%s]", newMsg.RunID)
 		return fmt.Errorf("no client control found for run id [%s]", newMsg.RunID)
 	}
@@ -1017,10 +1081,16 @@ func (svr *Service) RegisterWorkConn(
 		xl.Warnf("invalid NewWorkConn with run id [%s]", newMsg.RunID)
 		return err
 	}
-	return svr.ctlManager.RegisterWorkConn(ctl, proxy.NewWorkConn(workConn))
+	pending := proxy.NewWorkConn(workConn)
+	pending.Mux = load
+	return svr.ctlManager.RegisterWorkConn(ctl, pending)
 }
 
 func (svr *Service) RegisterVisitorConn(visitorConn net.Conn, newMsg *msg.NewVisitorConn, wireProtocol string) error {
+	return svr.registerVisitorConn(visitorConn, newMsg, wireProtocol, nil)
+}
+
+func (svr *Service) registerVisitorConn(visitorConn net.Conn, newMsg *msg.NewVisitorConn, wireProtocol string, owner *Control) error {
 	admit := func(visitorUser, visitorWireProtocol, visitorUDPPacketCodec string) error {
 		if visitorWireProtocol == "" {
 			visitorWireProtocol = wireProtocol
@@ -1031,7 +1101,7 @@ func (svr *Service) RegisterVisitorConn(visitorConn net.Conn, newMsg *msg.NewVis
 	// TODO(deprecation): Compatible with old versions, can be without runID, user is empty. In later versions, it will be mandatory to include runID.
 	// If runID is required, it is not compatible with versions prior to v0.50.0.
 	if newMsg.RunID != "" {
-		admitted, err := svr.ctlManager.admitVisitorByRunID(newMsg.RunID, func(visitorUser, controlWireProtocol, controlUDPPacketCodec string) error {
+		admitted, err := svr.ctlManager.admitVisitorByRunID(newMsg.RunID, owner, func(visitorUser, controlWireProtocol, controlUDPPacketCodec string) error {
 			if wireProtocol != controlWireProtocol {
 				return fmt.Errorf("visitor connection wire protocol mismatch: got %s want %s", wireProtocol, controlWireProtocol)
 			}
@@ -1044,6 +1114,9 @@ func (svr *Service) RegisterVisitorConn(visitorConn net.Conn, newMsg *msg.NewVis
 			return fmt.Errorf("no client control found for run id [%s]", newMsg.RunID)
 		}
 		return nil
+	}
+	if owner != nil {
+		return errors.New("anonymous visitor not allowed on a bound TCP session")
 	}
 	return admit("", wireProtocol, "")
 }

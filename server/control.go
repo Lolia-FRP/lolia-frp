@@ -20,7 +20,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -287,7 +286,7 @@ func (cm *ControlManager) GetByID(runID string) (ctl *Control, ok bool) {
 // admitVisitorByRunID commits a visitor admission against the current running
 // control while its run and lifecycle ownership are held. The callback must
 // only perform the in-memory, buffered visitor admission.
-func (cm *ControlManager) admitVisitorByRunID(runID string, admit func(user, wireProtocol, udpPacketCodec string) error) (bool, error) {
+func (cm *ControlManager) admitVisitorByRunID(runID string, owner *Control, admit func(user, wireProtocol, udpPacketCodec string) error) (bool, error) {
 	entry, ok := cm.lockCurrentRun(runID, false)
 	if !ok {
 		return false, nil
@@ -297,7 +296,7 @@ func (cm *ControlManager) admitVisitorByRunID(runID string, admit func(user, wir
 
 	ctl.lifecycleMu.Lock()
 	defer ctl.lifecycleMu.Unlock()
-	if ctl.state != controlStateRunning {
+	if ctl.state != controlStateRunning || (owner != nil && owner != ctl) {
 		return false, nil
 	}
 	return true, admit(ctl.sessionCtx.LoginMsg.User, ctl.sessionCtx.WireProtocol, ctl.sessionCtx.UDPPacketCodec)
@@ -473,6 +472,9 @@ type Control struct {
 	activated      bool
 	handoffBarrier <-chan struct{}
 
+	// Only negotiated TLS controls allocate secondary session state. Protected by lifecycleMu.
+	mux *muxBindings
+
 	interruptOnce sync.Once
 	interruptErr  error
 
@@ -625,6 +627,7 @@ func (ctl *Control) markReplaced() <-chan struct{} {
 
 func (ctl *Control) interruptReadAndClose() error {
 	ctl.interruptOnce.Do(func() {
+		ctl.closeMuxBindings()
 		_ = ctl.sessionCtx.Conn.SetReadDeadline(time.Now())
 		if ctl.sessionCtx.Session != nil {
 			ctl.interruptErr = ctl.sessionCtx.Session.Close()
@@ -643,52 +646,87 @@ func (ctl *Control) finishLocked() {
 	close(ctl.doneCh)
 }
 
-// When frps get one user connection, we get one work connection from the pool and return it.
-// If no workConn available in the pool, send message to frpc to get one or more
-// and wait until it is available.
-// return an error if wait timeout
-func (ctl *Control) GetWorkConn() (workConn *proxy.WorkConn, err error) {
-	xl := ctl.xl
-	defer func() {
-		if err := recover(); err != nil {
-			xl.Errorf("panic error: %v", err)
-			xl.Errorf(string(debug.Stack()))
-		}
-	}()
-
-	var ok bool
-	// get a work connection from the pool
-	select {
-	case workConn, ok = <-ctl.workConnCh:
-		if !ok {
-			err = pkgerr.ErrCtlClosed
-			return
-		}
-		xl.Debugf("get work connection from pool")
-	default:
-		// no work connections available in the poll, send message to frpc to get more
-		if err := ctl.msgDispatcher.Send(&msg.ReqWorkConn{}); err != nil {
-			return nil, fmt.Errorf("control is already closed")
-		}
-
+// GetWorkConn returns a ready stream or requests one from the client. A lost
+// secondary may leave several pre-opened streams in the pool. Discard those
+// before StartWorkConn so they do not consume the proxy's retry budget.
+func (ctl *Control) GetWorkConn() (*proxy.WorkConn, error) {
+	var timeout <-chan time.Time
+	for {
+		var work *proxy.WorkConn
 		select {
-		case workConn, ok = <-ctl.workConnCh:
-			if !ok {
-				err = pkgerr.ErrCtlClosed
-				xl.Warnf("no work connections available, %v", err)
-				return
+		case work = <-ctl.workConnCh:
+		default:
+			if err := ctl.msgDispatcher.Send(&msg.ReqWorkConn{}); err != nil {
+				return nil, pkgerr.ErrCtlClosed
 			}
-
-		case <-time.After(time.Duration(ctl.sessionCtx.ServerCfg.UserConnTimeout) * time.Second):
-			err = fmt.Errorf("timeout trying to get work connection")
-			xl.Warnf("%v", err)
-			return
+			if timeout == nil {
+				timeout = time.After(time.Duration(ctl.sessionCtx.ServerCfg.UserConnTimeout) * time.Second)
+			}
+			select {
+			case work = <-ctl.workConnCh:
+			case <-timeout:
+				return nil, fmt.Errorf("timeout trying to get work connection")
+			}
+		}
+		if work == nil {
+			return nil, pkgerr.ErrCtlClosed
+		}
+		if work.Mux != nil && len(ctl.workConnCh) > 0 {
+			work = ctl.preferReadyWork(work)
+		}
+		if work.Mux == nil || !work.Mux.Closed() {
+			_ = ctl.msgDispatcher.Send(&msg.ReqWorkConn{})
+			return work, nil
+		}
+		_ = work.Close()
+		// A stream of stale arrivals must not restart the user's wait.
+		if timeout == nil {
+			timeout = time.After(time.Duration(ctl.sessionCtx.ServerCfg.UserConnTimeout) * time.Second)
+		}
+		select {
+		case <-timeout:
+			return nil, fmt.Errorf("timeout trying to get work connection")
+		default:
+		}
+		// With no other ready work, the empty-pool path already requests
+		// a replacement. Do not grow the pool on every disconnect.
+		if len(ctl.workConnCh) > 0 {
+			_ = ctl.msgDispatcher.Send(&msg.ReqWorkConn{})
 		}
 	}
+}
 
-	// When we get a work connection from pool, replace it with a new one.
-	_ = ctl.msgDispatcher.Send(&msg.ReqWorkConn{})
-	return
+// Preserve FIFO unless the head's physical link is busy. Registration holds
+// lifecycleMu, so every nonblocking dequeue reserves space for its return.
+// Concurrent consumers may take a returned stream, but never the chosen one.
+func (ctl *Control) preferReadyWork(first *proxy.WorkConn) *proxy.WorkConn {
+	now := time.Now()
+	best := first.Mux.Penalty(now)
+	if best == 0 || first.Mux.Closed() {
+		return first
+	}
+	ctl.lifecycleMu.Lock()
+	defer ctl.lifecycleMu.Unlock()
+	if ctl.state != controlStateRunning {
+		return first
+	}
+	for range min(len(ctl.workConnCh), v1.MaxTCPMuxConnections) {
+		select {
+		case candidate := <-ctl.workConnCh:
+			if candidate.Mux != nil && !candidate.Mux.Closed() {
+				if score := candidate.Mux.Penalty(now); score < best {
+					first, candidate, best = candidate, first, score
+				}
+			}
+			ctl.workConnCh <- candidate
+			if best == 0 {
+				return first
+			}
+		default:
+			return first
+		}
+	}
+	return first
 }
 
 func (ctl *Control) heartbeatWorker() {

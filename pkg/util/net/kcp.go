@@ -32,15 +32,15 @@ type KCPListener struct {
 	closeOnce sync.Once
 }
 
-func ListenKcp(address string) (l *KCPListener, err error) {
+func ListenKcp(address string) (*KCPListener, error) {
 	listener, err := kcp.ListenWithOptions(address, nil, 10, 3)
 	if err != nil {
-		return l, err
+		return nil, err
 	}
 	_ = listener.SetReadBuffer(4194304)
 	_ = listener.SetWriteBuffer(4194304)
 
-	l = &KCPListener{
+	l := &KCPListener{
 		listener: listener,
 		acceptCh: make(chan net.Conn),
 		done:     make(chan struct{}),
@@ -57,12 +57,7 @@ func ListenKcp(address string) (l *KCPListener, err error) {
 					continue
 				}
 			}
-			conn.SetStreamMode(true)
-			conn.SetWriteDelay(true)
-			conn.SetNoDelay(1, 20, 2, 1)
-			conn.SetMtu(1350)
-			conn.SetWindowSize(1024, 1024)
-			conn.SetACKNoDelay(false)
+			setKCPDefaults(conn)
 
 			select {
 			case <-l.done:
@@ -74,7 +69,7 @@ func ListenKcp(address string) (l *KCPListener, err error) {
 			}
 		}
 	}()
-	return l, err
+	return l, nil
 }
 
 func (l *KCPListener) Accept() (net.Conn, error) {
@@ -116,11 +111,15 @@ func NewKCPConnFromUDP(conn *net.UDPConn, connected bool, raddr string) (net.Con
 	if err != nil {
 		return nil, err
 	}
-	kcpConn.SetStreamMode(true)
-	kcpConn.SetWriteDelay(true)
-	kcpConn.SetNoDelay(1, 20, 2, 1)
-	kcpConn.SetMtu(1350)
-	kcpConn.SetWindowSize(1024, 1024)
-	kcpConn.SetACKNoDelay(false)
+	setKCPDefaults(kcpConn)
 	return kcpConn, nil
+}
+
+func setKCPDefaults(conn *kcp.UDPSession) {
+	conn.SetStreamMode(true)
+	conn.SetWriteDelay(true)
+	conn.SetNoDelay(1, 20, 2, 1)
+	conn.SetMtu(1350)
+	conn.SetWindowSize(1024, 1024)
+	conn.SetACKNoDelay(false)
 }

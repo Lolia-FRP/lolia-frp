@@ -83,6 +83,18 @@ v2 的构想是基于我多年在云原生领域，特别是在 K8s 和 ServiceM
 
 完整文档已经迁移至 [https://gofrp.org](https://gofrp.org)。
 
+### Lolia 的弱网传输选项
+
+以下配置均为可选项。未配置时沿用原版行为。新字段只写在已升级一端的 TOML、YAML 或 JSON 中，旧版严格解析会拒绝未知字段。两端仍需保持 `transport.tcpMux` 一致。
+
+* **TCP 并发业务**：在 frpc 上设置 `transport.protocol = "tcp"`、`transport.tcpMux = true` 和 `transport.tcpMuxConnections = 2`。这个值是物理连接上限，默认 1 条，最多 8 条，含控制连接。空闲时优先复用，忙时按需扩容。两端分配新流时会避开近期有大流量或写入阻塞的连接。等待新连接绑定超过 250 毫秒后，本次请求改用已就绪的连接，不重放数据。每分钟检查一次，连续两次没有工作流或访客流的附加连接会被回收。`transport.poolCount` 预建的工作流也会占用连接；轻负载建议先用 `poolCount = 1`。多连接不会拆分单个流或迁移已建立的流。
+* **TCP 兼容性**：每条附加连接都要通过 TLS 绑定到当前登录会话；关闭 TLS 或连接原版 frps 时自动使用单连接。建议配置可信 CA 验证节点身份，并在两端同时设置 `auth.additionalScopes = ["NewWorkConns"]` 鉴权。TCP 复用时 frpc 沿用原版 6 MiB 接收窗口，frps 每个流从 512 KiB 按需增长到 6 MiB。转发缓冲区仍会独立按需扩缩。
+* **Linux 发送端**：`transport.tcpCongestion = "bbr"` 只影响本端发出的数据，可选 `bbr`、`cubic` 或 `reno`。frpc 仅支持直连 TCP，frps 作用于 `bindPort`（含同端口复用的服务），不改变系统默认值。先检查 `net.ipv4.tcp_allowed_congestion_control`，算法不可用时会报错；其他系统请省略。
+* **KCP 高时延链路**：frpc 选择 `transport.protocol = "kcp"`，frps 开启 `kcpBindPort`。可先在 frpc 试用 `transport.kcp.sendWindow = 512`、`transport.kcp.receiveWindow = 1024`，再按实际带宽和 RTT 调小。窗口单位为包（1–4096），原版客户端为 128/512，服务端为 1024/1024。窗口过大会增加内存、排队和重传，尤其是窄带上行。
+* **KCP 交互业务**：可在任一端设置 `transport.kcp.interval = 10`（10–100 毫秒，默认 20）及 `transport.kcp.immediateFlush = true`（默认 false），减少小包等待，代价是 CPU 和包数增加。路径 MTU 较小时，可在两个发送端分别设置 `transport.kcp.mtu = 1200`（576–1350，默认 1350，包含 FEC，不含 UDP/IP 头）。保留原版 10+3 纠删码；链路有流量上限时应预留冗余和重传开销。
+
+这些参数只调整本端传输行为，不能保证提升运营商限速下的带宽。建议固定同一路径、时段和并发数，分别比较有效吞吐、往返延迟和丢包。
+
 ## 为 frp 做贡献
 
 frp 是一个免费且开源的项目，我们欢迎任何人为其开发和进步贡献力量。

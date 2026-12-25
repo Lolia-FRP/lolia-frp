@@ -102,6 +102,9 @@ func (c *ClientCommonConfig) Complete() error {
 	return nil
 }
 
+// MaxTCPMuxConnections includes the primary session carrying the control stream.
+const MaxTCPMuxConnections = 8
+
 type ClientTransportConfig struct {
 	// Protocol specifies the protocol to use when interacting with the server.
 	// Valid values are "tcp", "kcp", "quic", "websocket" and "wss". By default, this value
@@ -130,9 +133,16 @@ type ClientTransportConfig struct {
 	// the server must have TCP multiplexing enabled as well. By default, this
 	// value is true.
 	TCPMux *bool `json:"tcpMux,omitempty"`
+	// TCPMuxConnections caps concurrent TCP sessions, including the primary.
+	// Additional sessions are opened on demand. Zero or one uses a single connection.
+	TCPMuxConnections int `json:"tcpMuxConnections,omitempty"`
+	// TCPCongestion selects a Linux congestion control algorithm for the connection to frps.
+	TCPCongestion string `json:"tcpCongestion,omitempty"`
 	// TCPMuxKeepaliveInterval specifies the keep alive interval for TCP stream multiplier.
 	// If TCPMux is true, heartbeat of application layer is unnecessary because it can only rely on heartbeat in TCPMux.
 	TCPMuxKeepaliveInterval int64 `json:"tcpMuxKeepaliveInterval,omitempty"`
+	// KCP options. Do not emit a new config key for unmodified clients.
+	KCP KCPOptions `json:"kcp,omitzero"`
 	// QUIC protocol options.
 	QUIC QUICOptions `json:"quic,omitempty"`
 	// HeartBeatInterval specifies at what interval heartbeats are sent to the

@@ -38,6 +38,8 @@ const (
 	TypeNatHoleResp        byte = 'm'
 	TypeNatHoleSid         byte = '5'
 	TypeNatHoleReport      byte = '6'
+	// Lolia extension. Only sent after a successful TLS login negotiated a ticket.
+	TypeMuxBind byte = 0xf1
 )
 
 var msgTypeMap = map[byte]any{
@@ -59,6 +61,7 @@ var msgTypeMap = map[byte]any{
 	TypeNatHoleResp:        NatHoleResp{},
 	TypeNatHoleSid:         NatHoleSid{},
 	TypeNatHoleReport:      NatHoleReport{},
+	TypeMuxBind:            MuxBind{},
 }
 
 var TypeNameNatHoleResp = reflect.TypeFor[NatHoleResp]().Name()
@@ -90,12 +93,23 @@ type Login struct {
 
 	// Some global configures.
 	PoolCount int `json:"pool_count,omitempty"`
+	// Additional TCP sessions require explicit peer support. Stock frps may
+	// require every multiplexed session to carry its own Login.
+	TCPMuxMulti bool `json:"lolia_tcp_mux_bind,omitempty"`
 }
 
 type LoginResp struct {
-	Version string `json:"version,omitempty"`
-	RunID   string `json:"run_id,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Version      string `json:"version,omitempty"`
+	RunID        string `json:"run_id,omitempty"`
+	Error        string `json:"error,omitempty"`
+	TCPMuxTicket string `json:"lolia_tcp_mux_ticket,omitempty"`
+}
+
+// MuxBind authenticates the first stream of a secondary TLS session. A
+// successful LoginResp acknowledges the binding; it does not create a control.
+type MuxBind struct {
+	RunID  string `json:"run_id"`
+	Ticket string `json:"ticket"`
 }
 
 // When frpc login success, send this message to frps for running a new proxy.

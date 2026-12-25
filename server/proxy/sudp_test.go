@@ -285,9 +285,11 @@ func TestSUDPJoinUsesRawPathForSameEncodingState(t *testing.T) {
 		udpPacketCodec: wire.UDPPacketCodecBinary,
 	}
 	visitorConn := &metadataConn{Conn: visitorServer, wireProtocol: wire.ProtocolV2, udpPacketCodec: wire.UDPPacketCodecBinary}
+	var out int64
 	joinDone := make(chan []error, 1)
 	go func() {
-		_, _, errs := pxy.joinUserConnection(proxyServer, visitorConn, string(v1.ProxyTypeSUDP), xlog.New())
+		counted := wrapCountingReadWriteCloser(visitorConn, nil, func(n int64) { out += n })
+		_, _, errs := pxy.joinSUDPConnection(proxyServer, counted, visitorConn, xlog.New())
 		joinDone <- errs
 	}()
 
@@ -302,6 +304,7 @@ func TestSUDPJoinUsesRawPathForSameEncodingState(t *testing.T) {
 	_ = proxyClient.Close()
 	_ = visitorClient.Close()
 	<-joinDone
+	require.EqualValues(t, len(raw), out)
 }
 
 func newSUDPBridgeRW(t *testing.T, buf *bytes.Buffer, wireProtocol, udpPacketCodec string) msg.ReadWriter {

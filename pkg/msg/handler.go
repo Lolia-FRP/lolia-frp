@@ -34,6 +34,9 @@ type ReadWriter interface {
 type Conn struct {
 	net.Conn
 	rw ReadWriter
+
+	// TCPMuxTLS records the local work stream's transport, never peer input.
+	TCPMuxTLS bool
 }
 
 func NewConn(conn net.Conn, rw ReadWriter) *Conn {

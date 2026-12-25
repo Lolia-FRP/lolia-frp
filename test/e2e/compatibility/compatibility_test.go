@@ -192,6 +192,68 @@ transport.wireProtocol = "v2"
 	})
 })
 
+var _ = ginkgo.Describe("[Compatibility: Transport]", func() {
+	f := framework.NewDefaultFramework()
+
+	ginkgo.It("keeps work streams on the login session when baseline frps lacks multi-session support", func() {
+		port := port.GenName("CompatMux")
+		client := tcpClientConfig("mux", port, "transport.tcpMuxConnections = 2\ntransport.poolCount = 2")
+		f.RunProcessesWithBinaries(compatCtx.BaselineFRPSPath, compatCtx.CurrentFRPCPath,
+			consts.DefaultServerConfig, []string{client})
+		for range 8 {
+			framework.NewRequestExpect(f).PortName(port).Ensure()
+		}
+	})
+
+	ginkgo.It("uses authenticated work streams with TCP multiplexing and wire v2", func() {
+		if !compatCtx.RunCurrentCurrent {
+			ginkgo.Skip("current/current sanity checks already ran")
+		}
+		const auth = `
+auth.token = "mux-test"
+auth.additionalScopes = ["NewWorkConns"]
+`
+		port := port.GenName("CompatMuxV2")
+		client := tcpClientConfig("mux-v2", port, auth+`
+transport.tcpMuxConnections = 2
+transport.poolCount = 2
+transport.wireProtocol = "v2"`)
+		f.RunProcessesWithBinaries(compatCtx.CurrentFRPSPath, compatCtx.CurrentFRPCPath,
+			consts.DefaultServerConfig+auth, []string{client})
+		for range 8 {
+			framework.NewRequestExpect(f).PortName(port).Ensure()
+		}
+	})
+
+	for _, tuneClient := range []bool{true, false} {
+		side := "frps"
+		if tuneClient {
+			side = "frpc"
+		}
+		ginkgo.It("tuned "+side+" exchanges KCP data with the baseline peer", func() {
+			const tuning = `
+transport.kcp.sendWindow = 512
+transport.kcp.receiveWindow = 1024
+transport.kcp.interval = 10
+transport.kcp.mtu = 1200
+transport.kcp.immediateFlush = true
+`
+			server := consts.DefaultServerConfig + fmt.Sprintf("\nkcpBindPort = {{ .%s }}\n", consts.PortServerName)
+			client := `transport.protocol = "kcp"`
+			frps, frpc := compatCtx.CurrentFRPSPath, compatCtx.BaselineFRPCPath
+			if tuneClient {
+				frps, frpc = compatCtx.BaselineFRPSPath, compatCtx.CurrentFRPCPath
+				client += tuning
+			} else {
+				server += tuning
+			}
+			port := port.GenName("CompatKCP")
+			f.RunProcessesWithBinaries(frps, frpc, server, []string{tcpClientConfig("kcp", port, client)})
+			framework.NewRequestExpect(f).PortName(port).Ensure()
+		})
+	}
+})
+
 var _ = ginkgo.Describe("[Compatibility: UDPDefault]", func() {
 	f := framework.NewDefaultFramework()
 
